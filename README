@@ -1,0 +1,101 @@
+ex5a1.c, ex5a2.c, ex5b1.c, ex5b2.c, ex5b3.c
+Exercise 5 - Shared Memory
+
+Written by: Abdelrahman Badrieh, id = <ID>, login = abdelrahmanba
+
+Description
+-----------
+Five C programs implementing Exercise 5 on Linux using System V shared
+memory (ftok, shmget, shmat, shmdt, shmctl) and sleep(1) polling.
+
+Program A (ex5a1.c, ex5a2.c):
+  ex5a1 is the progress manager and ex5a2 is the competitor (run twice,
+  with ids 0 and 1 and random seeds via argv). The first process to run
+  allocates a 4-int shared-memory segment using ftok(".", '5') and
+  zeroes it:
+    cell 0 / 1 : number drawn (1..10) by competitor 0 / 1
+    cell 2 / 3 : accumulated total of competitor 0 / 1 after adding
+                 max(cell 0, cell 1) each round
+  When the manager sees all four cells > 0, it resets them to 0 for the
+  next round. When both totals in cells 2 and 3 exceed 100, the manager
+  detaches and frees the shared memory and exits; competitors detach and
+  exit once their total passes 100.
+
+Program B (ex5b1.c, ex5b2.c, ex5b3.c):
+  ex5b1 is the prime server (3 ints, ftok(".", 'p')):
+    cell 0 : 0 = free, >0 = client PID
+    cell 1 : 0 = idle, 1 = request ready, 2 = prime, 3 = composite
+    cell 2 : number to check (numbers < 2 are treated as composite)
+  ex5b2 is the arithmetic server (6 ints, ftok(".", 'a')):
+    cell 0 : 0 = free, >0 = client PID
+    cell 1 : operation ASCII ('+', '-', '*', '/', or 'e' for END)
+    cell 2 : integer operand
+    cell 3 : unused (left 0 to match spec numbering)
+    cell 4 : 1 = operation ready, 0 = read by server
+    cell 5 : final integer result written on END ('e')
+  Both servers print nothing during normal operation and free their
+  shared memory in the SIGINT handler.
+  ex5b3 is the front end: connects to both running servers and handles
+  commands 'p' (series of integers ending with 0; prints 1 for prime,
+  0 for composite), 'a' (left-to-right integer arithmetic expression to
+  end of line, no precedence), and 'e' (exit).
+
+Compile
+-------
+  gcc -Wall -o ex5a1 ex5a1.c
+  gcc -Wall -o ex5a2 ex5a2.c
+  gcc -Wall -o ex5b1 ex5b1.c
+  gcc -Wall -o ex5b2 ex5b2.c
+  gcc -Wall -o ex5b3 ex5b3.c
+
+Run
+---
+Program A (run all three in the same directory):
+  ./ex5a1 &
+  ./ex5a2 0 12345 &
+  ./ex5a2 1 67890 &
+  wait
+
+Program B (start both servers first in the same directory):
+  ./ex5b1 &
+  ./ex5b2 &
+  ./ex5b3
+
+Stop the servers with Ctrl+C (in their terminals) or:
+  kill -INT <pid_ex5b1> <pid_ex5b2>
+
+Example:
+  Input to ex5b3:
+    p 2 3 4 17 100 0
+    a 3 + 4 * 2
+    a 100 / 5 - 3
+    e
+
+  Output from ex5b3:
+    1 1 0 1 0
+    14
+    17
+
+Notes
+-----
+- Cleanup: if a process is killed with SIGKILL and leaves a segment
+  behind, list and remove it with:
+    ipcs -m
+    ipcrm -m <shmid>
+- Stale segments: ex5b1 and ex5b2 remove and recreate any stale segment
+  matching their key at startup.
+- Error behavior and return values: every system-call failure prints a
+  message with perror and exits with EXIT_FAILURE (1). ex5b3 exits with
+  an error if either server is not running. Normal completion returns
+  EXIT_SUCCESS (0).
+- Spec interpretations:
+  1. Program A writes running totals into cells 2 and 3 (resolving the
+     spec typo "cell 3 or 4"), and each competitor waits for
+     cell[id] == 0 && cell[2] == 0 && cell[3] == 0 to avoid deadlock
+     when one competitor draws before the other wakes from sleep(1).
+  2. Program B arithmetic starts from result = 0; ex5b3 sends the first
+     operand with '+' (0 + first = first) and ends with cell 1 = 'e'.
+     Spaces around operators are optional and negative numbers work.
+  3. Program B prime server returns 2 (prime) / 3 (composite) in cell 1,
+     while ex5b3 prints 1 (prime) / 0 (composite) as specified. In 'p'
+     input, 0 marks the end of the series; numbers < 2 are composite.
